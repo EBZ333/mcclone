@@ -18,7 +18,7 @@ const CONFIG = {
 // --- SCENE SETUP ---
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87CEEB); // Sky blue
-scene.fog = new THREE.Fog(0x87CEEB, 20, 60);
+scene.fog = new THREE.Fog(0x87CEEB, 30, 120);
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -38,27 +38,22 @@ directionalLight.shadow.mapSize.height = 2048;
 scene.add(directionalLight);
 
 // --- BLOCK MATERIALS ---
+const greenTop = new THREE.MeshStandardMaterial({ color: 0x7cfc00, roughness: 0.8 });
+const greenSide = new THREE.MeshStandardMaterial({ color: 0x5cb800, roughness: 0.8 });
+const brown = new THREE.MeshStandardMaterial({ color: 0x8B4513, roughness: 0.9 });
+const stoneMat = new THREE.MeshStandardMaterial({ color: 0x808080, roughness: 0.7 });
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x654321, roughness: 0.8 });
+const leavesMat = new THREE.MeshStandardMaterial({ color: 0x228B22, roughness: 0.9 });
+
+// Grass: green top, green sides, brown bottom
+const grassMaterials = [greenSide, greenSide, greenTop, brown, greenSide, greenSide];
+
 const blockMaterials = {
-    grass: new THREE.MeshStandardMaterial({ 
-        color: 0x7cfc00,
-        roughness: 0.8 
-    }),
-    dirt: new THREE.MeshStandardMaterial({ 
-        color: 0x8B4513,
-        roughness: 0.9 
-    }),
-    stone: new THREE.MeshStandardMaterial({ 
-        color: 0x808080,
-        roughness: 0.7 
-    }),
-    wood: new THREE.MeshStandardMaterial({ 
-        color: 0x654321,
-        roughness: 0.8 
-    }),
-    leaves: new THREE.MeshStandardMaterial({ 
-        color: 0x228B22,
-        roughness: 0.9 
-    }),
+    grass: grassMaterials,
+    dirt: brown,
+    stone: stoneMat,
+    wood: woodMat,
+    leaves: leavesMat,
 };
 
 const boxGeometry = new THREE.BoxGeometry(CONFIG.blockSize, CONFIG.blockSize, CONFIG.blockSize);
@@ -67,7 +62,7 @@ const boxGeometry = new THREE.BoxGeometry(CONFIG.blockSize, CONFIG.blockSize, CO
 const blocks = new Map(); // Map of "x,y,z" -> mesh
 
 function createBlock(x, y, z, type) {
-    const material = blockMaterials[type] || blockMaterials.stone;
+    const material = blockMaterials[type] || stoneMat;
     const mesh = new THREE.Mesh(boxGeometry, material);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
@@ -95,14 +90,17 @@ function removeBlock(x, y, z) {
 
 // --- TERRAIN GENERATION ---
 function generateTerrain() {
-    const size = CONFIG.chunkSize;
+    // Generate a larger world (3 chunks in each direction)
+    const chunkCount = 3;
+    const size = CONFIG.chunkSize * chunkCount;
+    
     for (let x = -size; x < size; x++) {
         for (let z = -size; z < size; z++) {
             // Simple heightmap using sine waves
             const height = Math.floor(
-                Math.sin(x * 0.1) * 2 + 
-                Math.cos(z * 0.1) * 2 + 
-                Math.sin((x + z) * 0.05) * 2
+                Math.sin(x * 0.05) * 4 + 
+                Math.cos(z * 0.05) * 4 + 
+                Math.sin((x + z) * 0.03) * 3
             );
             
             // Grass on top
@@ -114,16 +112,18 @@ function generateTerrain() {
             }
             
             // Stone below dirt
-            for (let y = height - 4; y > height - 8; y--) {
+            for (let y = height - 4; y > height - 10; y--) {
                 createBlock(x, y, z, 'stone');
             }
             
-            // Occasional tree
-            if (Math.random() < 0.01 && x > -size + 2 && x < size - 2 && z > -size + 2 && z < size - 2) {
+            // Occasional tree (less frequent for larger world)
+            if (Math.random() < 0.005 && x > -size + 5 && x < size - 5 && z > -size + 5 && z < size - 5) {
                 generateTree(x, height + 1, z);
             }
         }
     }
+    
+    console.log(`Generated terrain: ${size * 2}x${size * 2} blocks`);
 }
 
 function generateTree(x, y, z) {
@@ -264,8 +264,8 @@ function updatePhysics() {
     
     const moveDir = new THREE.Vector3(0, 0, 0);
     
-    if (keys.w) moveDir.add(forward);
-    if (keys.s) moveDir.sub(forward);
+    if (keys.w) moveDir.sub(forward);
+    if (keys.s) moveDir.add(forward);
     if (keys.a) moveDir.sub(right);
     if (keys.d) moveDir.add(right);
     
@@ -286,8 +286,11 @@ function updatePhysics() {
     player.position.y += player.velocity.y;
     
     // Ground collision
-    const groundY = Math.floor(player.position.y);
-    if (getBlock(Math.floor(player.position.x), groundY, Math.floor(player.position.z))) {
+    const playerFeetY = player.position.y - CONFIG.playerHeight;
+    const groundY = Math.floor(playerFeetY);
+    const blockBelow = getBlock(Math.floor(player.position.x), groundY, Math.floor(player.position.z));
+    
+    if (blockBelow && playerFeetY <= groundY + 1) {
         player.position.y = groundY + 1 + CONFIG.playerHeight;
         player.velocity.y = 0;
         player.onGround = true;
