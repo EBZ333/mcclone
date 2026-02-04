@@ -38,17 +38,18 @@ directionalLight.shadow.mapSize.height = 2048;
 scene.add(directionalLight);
 
 // --- MATERIALS ---
-const greenTop = new THREE.MeshStandardMaterial({ color: 0x7cfc00, roughness: 0.8 });
-const greenSide = new THREE.MeshStandardMaterial({ color: 0x5cb800, roughness: 0.8 });
-const brown = new THREE.MeshStandardMaterial({ color: 0x8B4513, roughness: 0.9 });
-const stoneMat = new THREE.MeshStandardMaterial({ color: 0x808080, roughness: 0.7 });
-const woodMat = new THREE.MeshStandardMaterial({ color: 0x654321, roughness: 0.8 });
-const leavesMat = new THREE.MeshStandardMaterial({ color: 0x228B22, roughness: 0.9 });
+// More distinct colors for grass
+const greenTop = new THREE.MeshStandardMaterial({ color: 0x5d8c28, roughness: 0.9 });    // darker grass green
+const greenSide = new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 0.9 });   // brownish-green for dirt+grass
+const brown = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 1.0 });       // dark brown dirt
+const stoneMat = new THREE.MeshStandardMaterial({ color: 0x7a7a7a, roughness: 0.8 });
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a3728, roughness: 0.9 });
+const leavesMat = new THREE.MeshStandardMaterial({ color: 0x3d7a3d, roughness: 0.9 });
 
 const blockMaterials = {
-    1: greenTop,      // grass top
-    2: greenSide,     // grass side
-    3: brown,         // dirt
+    1: greenTop,      // grass top (green)
+    2: greenSide,     // grass side (brownish dirt)
+    3: brown,         // dirt bottom
     4: stoneMat,      // stone
     5: woodMat,       // wood
     6: leavesMat,     // leaves
@@ -81,12 +82,39 @@ function removeBlockData(x, y, z) {
 }
 
 // --- TERRAIN GENERATION ---
+// Simple hash-based noise for performance
+function hash2D(x, z) {
+    const n = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+    return n - Math.floor(n);
+}
+
+function smoothNoise(x, z) {
+    const corners = (hash2D(x - 1, z - 1) + hash2D(x + 1, z - 1) + 
+                     hash2D(x - 1, z + 1) + hash2D(x + 1, z + 1)) / 16;
+    const sides = (hash2D(x - 1, z) + hash2D(x + 1, z) + 
+                   hash2D(x, z - 1) + hash2D(x, z + 1)) / 8;
+    const center = hash2D(x, z) / 4;
+    return corners + sides + center;
+}
+
 function getTerrainHeight(x, z) {
-    return Math.floor(
-        Math.sin(x * 0.05) * 4 + 
-        Math.cos(z * 0.05) * 4 + 
-        Math.sin((x + z) * 0.03) * 3
-    );
+    // Multiple octaves for detail
+    const h1 = smoothNoise(x * 0.02, z * 0.02) * 12;
+    const h2 = smoothNoise(x * 0.05, z * 0.05) * 4;
+    const h3 = smoothNoise(x * 0.1, z * 0.1) * 1;
+    
+    // Biome-like variation
+    const biome = smoothNoise(x * 0.005, z * 0.005);
+    let height = Math.floor(h1 + h2 + h3);
+    
+    // Create flat areas and hills
+    if (biome > 0.6) {
+        height = Math.floor(height * 0.3); // Flat plains
+    } else if (biome < 0.2) {
+        height += 5; // Hills
+    }
+    
+    return Math.max(-5, height);
 }
 
 function generateWorldData() {
@@ -111,22 +139,47 @@ function generateChunkData(cx, cz) {
             const worldZ = baseZ + z;
             const height = getTerrainHeight(worldX, worldZ);
             
-            // Grass top
-            setBlock(worldX, height, worldZ, 1);
+            // Determine surface type based on height/biome
+            const moisture = hash2D(worldX * 0.05, worldZ * 0.05);
             
-            // Dirt below
-            for (let y = height - 1; y > height - 4; y--) {
-                setBlock(worldX, y, worldZ, 2);
+            // Surface block
+            let surfaceBlock = 1; // grass default
+            if (height < 0) {
+                surfaceBlock = 3; // stone for low areas
+            } else if (moisture > 0.7) {
+                surfaceBlock = 3; // stone patches
             }
             
-            // Stone below
-            for (let y = height - 4; y > height - 10; y--) {
+            setBlock(worldX, height, worldZ, surfaceBlock);
+            
+            // Fill below with appropriate blocks
+            for (let y = height - 1; y >= height - 3; y--) {
+                if (y > height - 3) {
+                    setBlock(worldX, y, worldZ, 2); // dirt
+                } else {
+                    setBlock(worldX, y, worldZ, 3); // stone
+                }
+            }
+            
+            // Deep stone
+            for (let y = height - 4; y > height - 12; y--) {
                 setBlock(worldX, y, worldZ, 3);
             }
             
-            // Tree
-            if (Math.random() < 0.02) {
-                generateTreeData(worldX, height + 1, worldZ);
+            // Occasional tree (only on grass, not too crowded)
+            if (surfaceBlock === 1 && moisture < 0.6 && hash2D(worldX, worldZ) < 0.015) {
+                // Check if spot is clear
+                let canPlace = true;
+                for (let tx = -1; tx <= 1 && canPlace; tx++) {
+                    for (let tz = -1; tz <= 1 && canPlace; tz++) {
+                        if (getBlock(worldX + tx, height + 1, worldZ + tz) !== 0) {
+                            canPlace = false;
+                        }
+                    }
+                }
+                if (canPlace) {
+                    generateTreeData(worldX, height + 1, worldZ);
+                }
             }
         }
     }
@@ -357,6 +410,7 @@ function refreshChunkAt(x, z) {
     const cx = Math.floor(x / CONFIG.chunkSize);
     const cz = Math.floor(z / CONFIG.chunkSize);
     
+    // Refresh the chunk containing the block
     const key = `${cx},${cz}`;
     if (chunks.has(key)) {
         const mesh = chunks.get(key);
@@ -368,6 +422,31 @@ function refreshChunkAt(x, z) {
         const newMesh = generateChunkMesh(cx, cz);
         scene.add(newMesh);
         chunks.set(key, newMesh);
+    }
+    
+    // Check if block is on chunk border and refresh adjacent chunks
+    const localX = x - cx * CONFIG.chunkSize;
+    const localZ = z - cz * CONFIG.chunkSize;
+    
+    const adjacentChunks = [];
+    if (localX === 0) adjacentChunks.push([cx - 1, cz]);
+    if (localX === CONFIG.chunkSize - 1) adjacentChunks.push([cx + 1, cz]);
+    if (localZ === 0) adjacentChunks.push([cx, cz - 1]);
+    if (localZ === CONFIG.chunkSize - 1) adjacentChunks.push([cx, cz + 1]);
+    
+    for (const [ax, az] of adjacentChunks) {
+        const akey = `${ax},${az}`;
+        if (chunks.has(akey)) {
+            const mesh = chunks.get(akey);
+            scene.remove(mesh);
+            mesh.traverse(child => {
+                if (child.geometry) child.geometry.dispose();
+            });
+            
+            const newMesh = generateChunkMesh(ax, az);
+            scene.add(newMesh);
+            chunks.set(akey, newMesh);
+        }
     }
 }
 
